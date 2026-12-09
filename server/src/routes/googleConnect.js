@@ -4,7 +4,7 @@
 // Railway variable GMAIL_WATCH_REFRESH_TOKEN.
 import { Router } from 'express';
 import { randomBytes } from 'crypto';
-import { GMAIL_WATCH_SCOPE } from '../services/payoutReportWatcher.js';
+import { GMAIL_WATCH_SCOPE, checkPayoutReportEmails } from '../services/payoutReportWatcher.js';
 
 const router = Router();
 
@@ -55,6 +55,13 @@ router.get('/gmail-watch/callback', async (req, res) => {
 <p><b>Last step:</b> in Railway → manager-portal → Variables, add a variable named <code>GMAIL_WATCH_REFRESH_TOKEN</code> with this value, then let it redeploy:</p>
 <textarea readonly style="width:100%;height:90px;font-family:monospace" onclick="this.select()">${data.refresh_token}</textarea>
 <p>Then close this page. Don't share this value — it lets the portal read and label the tahni@ inbox.</p>`);
+});
+
+// POST /api/google/gmail-watch/run-now — run the payout-report check right
+// away (normally it runs once a day at 7:30 AM Pacific). Returns what it did.
+router.post('/gmail-watch/run-now', async (req, res) => {
+  const result = await checkPayoutReportEmails();
+  res.json(result);
 });
 
 export default router;

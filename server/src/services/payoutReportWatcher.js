@@ -17,7 +17,12 @@
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const LABEL_NAME = 'SMASH-Filed';
 const QUERY = `from:no-reply@moneydolly.com has:attachment filename:PayoutReport newer_than:14d -label:${LABEL_NAME}`;
-const INTERVAL_MS = 15 * 60 * 1000;
+// MoneyDolly sends payout reports at 6:00 AM Pacific (7:00 AM before the
+// November clock change). We check once a day at 7:30 AM Pacific. The search
+// looks back 14 days, so anything missed (server restart, outage) is picked
+// up on the next daily check.
+const DAILY_CHECK_TIME = '07:30'; // Pacific, HH:MM
+let lastCheckDate = null;
 
 let cachedToken = null;
 let tokenExpiresAt = 0;
@@ -118,7 +123,7 @@ export async function checkPayoutReportEmails() {
       if (res.ok) {
         await markFiled(id); results.push({ id, campaignId, outcome: 'filed' });
       } else if (res.status === 404 || res.status === 409 || res.status === 422) {
-        // Won't fix itself on retry — tell a human, and don't retry every 15 minutes.
+        // Won't fix itself on retry — tell a human, and don't retry it every day.
         const reason = res.status === 404 ? 'No fundraiser has this campaign number (MD Portal URL missing or wrong).'
           : res.status === 409 ? 'More than one fundraiser has this campaign number.'
           : `The portal couldn't read the PDF: ${text.slice(0, 200)}`;
@@ -142,7 +147,15 @@ export async function checkPayoutReportEmails() {
 export function startPayoutReportWatcher() {
   if (!process.env.GMAIL_WATCH_REFRESH_TOKEN) {
     console.log('[payoutReportWatcher] not started — GMAIL_WATCH_REFRESH_TOKEN is not set');
+    return;
   }
-  setTimeout(() => checkPayoutReportEmails(), 2 * 60 * 1000);
-  setInterval(() => checkPayoutReportEmails(), INTERVAL_MS);
+  console.log(`[payoutReportWatcher] scheduled daily at ${DAILY_CHECK_TIME} Pacific`);
+  setInterval(() => {
+    const now = new Date();
+    const date = now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+    const time = now.toLocaleTimeString('en-GB', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hour12: false });
+    if (lastCheckDate === date || time < DAILY_CHECK_TIME) return;
+    lastCheckDate = date;
+    checkPayoutReportEmails().catch(err => console.error('[payoutReportWatcher] daily check failed:', err.message));
+  }, 60 * 1000);
 }
