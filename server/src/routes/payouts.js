@@ -2,8 +2,10 @@ import { Router } from 'express';
 import {
   DAILY_PAYOUT_FIELDS,
   airtableFetch,
+  airtableGet,
   airtableUpdate,
 } from '../services/airtable.js';
+import { runDailyPayouts, processRow, getMode } from '../services/dailyPayoutSender.js';
 
 const router = Router();
 
@@ -169,6 +171,45 @@ router.patch('/:recordId', async (req, res) => {
   } catch (err) {
     console.error('Error updating payout:', err.message);
     res.status(500).json({ error: 'Failed to update payout' });
+  }
+});
+
+// POST /api/payouts/daily-run — run the nightly e-check batch by hand.
+// Body: { dryRun: true|false, runDate?: 'YYYY-MM-DD' }. Defaults to a practice run.
+// A real (dryRun:false) run is only allowed when DAILY_PAYOUTS_MODE is "live",
+// so nobody can send money from the portal while Pipedream might still be on.
+router.post('/daily-run', async (req, res) => {
+  try {
+    const dryRun = req.body?.dryRun !== false;
+    if (!dryRun && getMode() !== 'live') {
+      return res.status(400).json({ error: 'Live sending is turned off (DAILY_PAYOUTS_MODE is not "live").' });
+    }
+    const result = await runDailyPayouts({ dryRun, runDate: req.body?.runDate || undefined });
+    res.json(result);
+  } catch (err) {
+    console.error('Error running daily payouts:', err.message);
+    res.status(500).json({ error: 'Failed to run daily payouts' });
+  }
+});
+
+// POST /api/payouts/:recordId/send-now — send ONE daily e-check right away
+// (the portal's replacement for the Airtable "Send E-Check Now" button, which
+// called Pipedream). Same safety checks and idempotency as the nightly run.
+router.post('/:recordId/send-now', async (req, res) => {
+  try {
+    if (getMode() !== 'live') {
+      return res.status(400).json({ error: 'Live sending is turned off (DAILY_PAYOUTS_MODE is not "live").' });
+    }
+    const record = await airtableGet('daily_payouts', req.params.recordId);
+    const status = record.fields[DAILY_PAYOUT_FIELDS.status] || '';
+    if (!['awaiting_data', 'pending'].includes(status)) {
+      return res.status(400).json({ error: `This payout is "${status}" and can't be sent from here.` });
+    }
+    const result = await processRow(record, { dryRun: false });
+    res.json(result);
+  } catch (err) {
+    console.error('Error sending single payout:', err.message);
+    res.status(500).json({ error: 'Failed to send payout' });
   }
 });
 

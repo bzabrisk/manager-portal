@@ -23,6 +23,7 @@ import automationsRoutes from './routes/automations.js';
 import { authMiddleware } from './middleware/auth.js';
 import { apiLimiter } from './middleware/rateLimit.js';
 import { checkFailedPayouts } from './services/payoutHealth.js';
+import { startDailyPayoutScheduler } from './services/dailyPayoutSender.js';
 
 // Fail closed: the portal must not start without its auth configuration.
 // A missing password setting used to make an empty login body authenticate,
@@ -165,3 +166,7 @@ function runPayoutCheck() {
 }
 setTimeout(runPayoutCheck, PAYOUT_CHECK_STARTUP_DELAY_MS);
 setInterval(runPayoutCheck, PAYOUT_CHECK_INTERVAL_MS);
+
+// Nightly daily e-check sender (replaces Pipedream). Does nothing unless
+// DAILY_PAYOUTS_MODE is set to "dry_run" or "live" in Railway.
+startDailyPayoutScheduler();

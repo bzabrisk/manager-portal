@@ -217,6 +217,15 @@ const DAILY_PAYOUT_FIELDS = {
   organization: 'fldCeq63Ak9faXCdo',
   team: 'fldPl4uWY8ugNeAqf',
   check_number: 'fldOjxdPJc10D57lW',
+  // Added for the portal's nightly e-check sender (replaces the Pipedream workflow)
+  gross_sales_last_payout: 'fldDMGxRC1AQ1YP6y',
+  memo: 'fldn4r9RSZEhhV9B6',
+  notes: 'fldOEvsN2lmkDOeBP',
+  idempotency_key: 'fldi5ZpRPy5sU5Vie',
+  sent_at: 'fldV03Jf1u0KvxY2V',
+  accounting_email: 'fldHEyWgNacVo67GD',
+  payee_status: 'fldj332BE43JVgLS6',
+  md_fundraiser_id: 'fld0RaHyS9dYKlAZd',
 };
 
 // Fundraiser payout field IDs
