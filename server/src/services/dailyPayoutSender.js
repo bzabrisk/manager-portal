@@ -73,7 +73,9 @@ async function fetchDueRows(runDate) {
 // Reasons a computed check must NOT go out automatically. Returns null when OK.
 function holdReason({ gross, last, amount, payeeStatus, email, campaignId }) {
   if (!email) return 'No accounting-contact email on this payout.';
-  if (!String(payeeStatus).includes('Active')) return `Accounting contact is not Active in Checkbook (status: ${payeeStatus || 'blank'}).`;
+  // Most contacts have a blank status (Pipedream never checked it), so only an
+  // explicit bad status blocks payment.
+  if (/Suspended|Archived|Unverified/i.test(String(payeeStatus))) return `Accounting contact status is "${payeeStatus}" — not payable.`;
   if (!campaignId) return 'Fundraiser has no MoneyDolly campaign ID (MD Portal URL missing).';
   if (!(gross > 0)) return 'Gross sales came back as $0 or missing.';
   if (last > gross + 0.01) return `Gross sales (${money(gross)}) is LOWER than the last paid total (${money(last)}) — possible refund or bad read.`;
