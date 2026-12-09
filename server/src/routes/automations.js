@@ -29,7 +29,7 @@ router.use(automationAuth);
 // POST /api/automations/md-payout-report
 router.post('/md-payout-report', async (req, res) => {
   try {
-    const { campaignId, filename, fileBase64 } = req.body;
+    const { campaignId, filename, fileBase64, skipIfAlreadyFiled } = req.body;
 
     // 1. Validate inputs
     if (!campaignId || !filename || !fileBase64) {
@@ -68,6 +68,14 @@ router.post('/md-payout-report', async (req, res) => {
     const fundraiserName = `${record.fields[FUNDRAISER_FIELDS.organization] || ''} — ${record.fields[FUNDRAISER_FIELDS.team] || ''}`;
 
     console.log(`[automations/md-payout] Matched record ${recordId} (${fundraiserName})`);
+
+    // The Gmail watcher retries reports for days. If someone already attached a
+    // payout report by hand, don't re-file — that would regenerate the reports
+    // and overwrite any corrections made since.
+    if (skipIfAlreadyFiled && (record.fields[FUNDRAISER_FIELDS.md_payout_report] || []).length > 0) {
+      console.log(`[automations/md-payout] ${recordId} already has a payout report — skipped`);
+      return res.json({ matched: true, recordId, fundraiserName, campaignId, alreadyFiled: true });
+    }
 
     // 3. Decode PDF and run extraction
     const pdfBuffer = Buffer.from(fileBase64, 'base64');

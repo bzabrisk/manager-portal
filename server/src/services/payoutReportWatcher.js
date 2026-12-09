@@ -161,7 +161,7 @@ export async function checkPayoutReportEmails() {
       }
       const att = await gmail(`/messages/${id}/attachments/${pdf.body.attachmentId}`);
       const fileBase64 = att.data.replace(/-/g, '+').replace(/_/g, '/');
-      const res = await postToFiler({ campaignId, filename, fileBase64 });
+      const res = await postToFiler({ campaignId, filename, fileBase64, skipIfAlreadyFiled: true });
       const text = await res.text();
       if (res.ok) {
         await markFiled(id); results.push({ id, campaignId, outcome: 'filed' });
