@@ -31,7 +31,7 @@
 import { DAILY_PAYOUT_FIELDS as F, airtableFetch, airtableGet, airtableUpdate } from './airtable.js';
 import { readCampaignGross } from './mdGrossReader.js';
 
-const SUMMARY_RECIPIENTS = ['tahni@smashfundraising.com'];
+const SUMMARY_RECIPIENTS = ['admin@smashfundraising.com'];
 const DUE_STATUSES = ['awaiting_data', 'pending'];
 // Above this, a single daily check is held for a human to approve. First-day
 // checks can legitimately be large (Olympia's first was $6,506), so this is a
