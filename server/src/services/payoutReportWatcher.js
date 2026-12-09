@@ -94,6 +94,29 @@ async function alertUnfiled({ subject, filename, campaignId, reason }) {
   }
 }
 
+// Hand the PDF to the portal's own filing endpoint. Railway containers don't
+// always accept 127.0.0.1, so try IPv4 loopback, IPv6 loopback, then the
+// public URL Railway provides.
+async function postToFiler(payload) {
+  const port = process.env.PORT || 3001;
+  const bases = [`http://127.0.0.1:${port}`, `http://[::1]:${port}`];
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) bases.push(`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`);
+  let lastErr;
+  for (const base of bases) {
+    try {
+      return await fetch(`${base}/api/automations/md-payout-report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-automation-secret': process.env.MD_PAYOUT_WEBHOOK_SECRET || '' },
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      lastErr = new Error(`filing request to ${base} failed: ${err.cause?.code || err.cause?.message || err.message}`);
+      console.error('[payoutReportWatcher]', lastErr.message);
+    }
+  }
+  throw lastErr;
+}
+
 export async function checkPayoutReportEmails() {
   if (!process.env.GMAIL_WATCH_REFRESH_TOKEN) return { skipped: 'no_token' };
   if (running) return { skipped: 'already_running' };
@@ -102,6 +125,7 @@ export async function checkPayoutReportEmails() {
   try {
     const list = await gmail(`/messages?q=${encodeURIComponent(QUERY)}&maxResults=20`);
     for (const { id } of list.messages || []) {
+      try {
       const msg = await gmail(`/messages/${id}?format=full`);
       const subject = (msg.payload?.headers || []).find(h => h.name.toLowerCase() === 'subject')?.value || '';
       const pdf = findPdfPart(msg.payload);
@@ -114,11 +138,7 @@ export async function checkPayoutReportEmails() {
       }
       const att = await gmail(`/messages/${id}/attachments/${pdf.body.attachmentId}`);
       const fileBase64 = att.data.replace(/-/g, '+').replace(/_/g, '/');
-      const res = await fetch(`http://127.0.0.1:${process.env.PORT || 3001}/api/automations/md-payout-report`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-automation-secret': process.env.MD_PAYOUT_WEBHOOK_SECRET || '' },
-        body: JSON.stringify({ campaignId, filename, fileBase64 }),
-      });
+      const res = await postToFiler({ campaignId, filename, fileBase64 });
       const text = await res.text();
       if (res.ok) {
         await markFiled(id); results.push({ id, campaignId, outcome: 'filed' });
@@ -133,12 +153,16 @@ export async function checkPayoutReportEmails() {
         // Server/transient error — leave unlabeled so the next run retries.
         results.push({ id, campaignId, outcome: `retry_later_${res.status}` });
       }
+      } catch (err) {
+        // Leave unlabeled so the next run retries this one.
+        results.push({ id, outcome: 'retry_later', error: err.message });
+      }
     }
     if (results.length) console.log('[payoutReportWatcher]', results.map(r => `${r.campaignId || r.id}=${r.outcome}`).join(', '));
     return { results };
   } catch (err) {
-    console.error('[payoutReportWatcher] run failed:', err.message);
-    return { error: err.message };
+    console.error('[payoutReportWatcher] run failed:', err.message, err.cause?.code || '');
+    return { error: `${err.message}${err.cause?.code ? ` (${err.cause.code})` : ''}` };
   } finally {
     running = false;
   }
