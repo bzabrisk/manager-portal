@@ -4,7 +4,7 @@
 // Railway variable GMAIL_WATCH_REFRESH_TOKEN.
 import { Router } from 'express';
 import { randomBytes } from 'crypto';
-import { GMAIL_WATCH_SCOPE, checkPayoutReportEmails } from '../services/payoutReportWatcher.js';
+import { GMAIL_WATCH_SCOPE, checkPayoutReportEmails, requeueCampaigns } from '../services/payoutReportWatcher.js';
 
 const router = Router();
 
@@ -60,6 +60,7 @@ router.get('/gmail-watch/callback', async (req, res) => {
 // POST /api/google/gmail-watch/run-now — run the payout-report check right
 // away (normally it runs once a day at 7:30 AM Pacific). Returns what it did.
 router.post('/gmail-watch/run-now', async (req, res) => {
+  if (Array.isArray(req.body?.requeue)) return res.json({ requeued: await requeueCampaigns(req.body.requeue) });
   const result = await checkPayoutReportEmails();
   res.json(result);
 });

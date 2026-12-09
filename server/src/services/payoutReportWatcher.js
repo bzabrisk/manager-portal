@@ -16,6 +16,7 @@
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const LABEL_NAME = 'SMASH-Filed';
+const WAITING_LABEL = 'SMASH-Waiting-for-URL';
 const QUERY = `from:no-reply@moneydolly.com has:attachment filename:PayoutReport newer_than:14d -label:${LABEL_NAME}`;
 // MoneyDolly sends payout reports at 6:00 AM Pacific (7:00 AM before the
 // November clock change). We check once a day at 7:30 AM Pacific. The search
@@ -59,15 +60,19 @@ async function gmail(path, opts = {}) {
   return res.json();
 }
 
-async function getLabelId() {
-  if (labelId) return labelId;
+const labelIds = {};
+async function getLabelId(name = LABEL_NAME) {
+  if (labelIds[name]) return labelIds[name];
   const { labels = [] } = await gmail('/labels');
-  const found = labels.find(l => l.name === LABEL_NAME);
-  if (found) return (labelId = found.id);
-  const created = await gmail('/labels', { method: 'POST', body: JSON.stringify({ name: LABEL_NAME, labelListVisibility: 'labelShow', messageListVisibility: 'show' }) });
-  return (labelId = created.id);
+  const found = labels.find(l => l.name === name);
+  if (found) return (labelIds[name] = found.id);
+  const created = await gmail('/labels', { method: 'POST', body: JSON.stringify({ name, labelListVisibility: 'labelShow', messageListVisibility: 'show' }) });
+  return (labelIds[name] = created.id);
 }
-
+async function markFiled(messageId) {
+  await gmail(`/messages/${messageId}/modify`, { method: 'POST', body: JSON.stringify({
+    addLabelIds: [await getLabelId()], removeLabelIds: [await getLabelId(WAITING_LABEL)] }) });
+}
 function findPdfPart(part) {
   if (!part) return null;
   if (part.filename && /\.pdf$/i.test(part.filename) && part.body?.attachmentId) return part;
@@ -75,8 +80,26 @@ function findPdfPart(part) {
   return null;
 }
 
-async function markFiled(messageId) {
-  await gmail(`/messages/${messageId}/modify`, { method: 'POST', body: JSON.stringify({ addLabelIds: [await getLabelId()] }) });
+// Report whose fundraiser has no MD Portal URL yet: alert once, keep retrying
+// daily (for 14 days) so it files itself once someone enters the URL.
+async function markWaiting(messageId) {
+  await gmail(`/messages/${messageId}/modify`, { method: 'POST', body: JSON.stringify({ addLabelIds: [await getLabelId(WAITING_LABEL)] }) });
+}
+
+// One-time helper: put already-labeled reports (by campaign number) back in
+// the retry queue without sending another alert.
+export async function requeueCampaigns(campaignIds = []) {
+  const out = [];
+  for (const cid of campaignIds) {
+    const q = `from:no-reply@moneydolly.com has:attachment filename:PayoutReport newer_than:14d "${cid}"`;
+    const list = await gmail(`/messages?q=${encodeURIComponent(q)}&maxResults=5`);
+    for (const { id } of list.messages || []) {
+      await gmail(`/messages/${id}/modify`, { method: 'POST', body: JSON.stringify({
+        addLabelIds: [await getLabelId(WAITING_LABEL)], removeLabelIds: [await getLabelId()] }) });
+      out.push({ cid, id });
+    }
+  }
+  return out;
 }
 
 async function alertUnfiled({ subject, filename, campaignId, reason }) {
@@ -142,7 +165,14 @@ export async function checkPayoutReportEmails() {
       const text = await res.text();
       if (res.ok) {
         await markFiled(id); results.push({ id, campaignId, outcome: 'filed' });
-      } else if (res.status === 404 || res.status === 409 || res.status === 422) {
+      } else if (res.status === 404) {
+        const waitingId = await getLabelId(WAITING_LABEL);
+        if (!(msg.labelIds || []).includes(waitingId)) {
+          await alertUnfiled({ subject, filename, campaignId, reason: 'No fundraiser has this campaign number yet (MD Portal URL missing or wrong). Once the URL is entered, the portal will file this report automatically at its next daily check (7:30 AM).' });
+          await markWaiting(id);
+        }
+        results.push({ id, campaignId, outcome: 'waiting_for_url' });
+      } else if (res.status === 409 || res.status === 422) {
         // Won't fix itself on retry — tell a human, and don't retry it every day.
         const reason = res.status === 404 ? 'No fundraiser has this campaign number (MD Portal URL missing or wrong).'
           : res.status === 409 ? 'More than one fundraiser has this campaign number.'
