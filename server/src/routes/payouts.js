@@ -194,19 +194,37 @@ router.post('/daily-run', async (req, res) => {
 
 // POST /api/payouts/:recordId/send-now — send ONE daily e-check right away
 // (the portal's replacement for the Airtable "Send E-Check Now" button, which
-// called Pipedream). Same safety checks and idempotency as the nightly run.
+// called Pipedream). Same safety checks and the same Checkbook duplicate-blocker
+// (the row's record ID) as the nightly run, so a row can never be paid twice.
+// Body: { confirmFailed?: true, allowLarge?: true }
+//   - "failed" rows need confirmFailed (a human checked Checkbook first)
+//   - allowLarge lets a human approve a check over the automatic limit
 router.post('/:recordId/send-now', async (req, res) => {
   try {
     if (getMode() !== 'live') {
-      return res.status(400).json({ error: 'Live sending is turned off (DAILY_PAYOUTS_MODE is not "live").' });
+      return res.status(400).json({ error: 'Sending is turned off right now (DAILY_PAYOUTS_MODE is not "live"). Ask Tahni.' });
     }
     const record = await airtableGet('daily_payouts', req.params.recordId);
     const status = record.fields[DAILY_PAYOUT_FIELDS.status] || '';
-    if (!['awaiting_data', 'pending'].includes(status)) {
-      return res.status(400).json({ error: `This payout is "${status}" and can't be sent from here.` });
+    const allowed = ['awaiting_data', 'pending'];
+    if (req.body?.confirmFailed) allowed.push('failed');
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ error: status === 'failed'
+        ? 'This payout is marked failed. Check Checkbook first, then confirm to resend.'
+        : `This payout is "${status}" and can't be sent.` });
     }
-    const result = await processRow(record, { dryRun: false });
-    res.json(result);
+    const result = await processRow(record, { dryRun: false, allowLarge: !!req.body?.allowLarge, allowedStatuses: allowed });
+    const messages = {
+      sent: `Sent! Check #${result.checkNumber || '?'} for $${Number(result.amount).toFixed(2)}.`,
+      no_sales: 'No new sales since the last check — nothing to send. Marked "No Sales".',
+      held: `Not sent: ${result.detail}`,
+      failed: `Checkbook did not accept it: ${result.detail}`,
+      no_data: 'Not sent: this row has no sales total yet.',
+      skipped: `Not sent: ${result.detail}`,
+    };
+    const ok = result.outcome === 'sent' || result.outcome === 'no_sales';
+    const message = messages[result.outcome] || result.outcome;
+    res.status(ok ? 200 : 422).json({ ...result, message, ...(ok ? {} : { error: message }) });
   } catch (err) {
     console.error('Error sending single payout:', err.message);
     res.status(500).json({ error: 'Failed to send payout' });

@@ -20,10 +20,12 @@ import echeckRoutes from './routes/echeck.js';
 import costRoutes from './routes/cost.js';
 import reportsRoutes from './routes/reports.js';
 import automationsRoutes from './routes/automations.js';
+import googleConnectRoutes from './routes/googleConnect.js';
 import { authMiddleware } from './middleware/auth.js';
 import { apiLimiter } from './middleware/rateLimit.js';
 import { checkFailedPayouts } from './services/payoutHealth.js';
 import { startDailyPayoutScheduler } from './services/dailyPayoutSender.js';
+import { startPayoutReportWatcher } from './services/payoutReportWatcher.js';
 
 // Fail closed: the portal must not start without its auth configuration.
 // A missing password setting used to make an empty login body authenticate,
@@ -139,6 +141,7 @@ app.use('/api/email', authMiddleware, emailRoutes);
 app.use('/api/echeck', authMiddleware, echeckRoutes);
 app.use('/api/cost', authMiddleware, costRoutes);
 app.use('/api/reports', authMiddleware, reportsRoutes);
+app.use('/api/google', authMiddleware, googleConnectRoutes);
 
 // Serve React frontend in production
 if (IS_PRODUCTION) {
@@ -170,3 +173,7 @@ setInterval(runPayoutCheck, PAYOUT_CHECK_INTERVAL_MS);
 // Nightly daily e-check sender (replaces Pipedream). Does nothing unless
 // DAILY_PAYOUTS_MODE is set to "dry_run" or "live" in Railway.
 startDailyPayoutScheduler();
+
+// MoneyDolly payout-report email watcher (replaces Pipedream). Does nothing
+// until GMAIL_WATCH_REFRESH_TOKEN is set in Railway.
+startPayoutReportWatcher();

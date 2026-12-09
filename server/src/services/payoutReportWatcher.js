@@ -1,0 +1,148 @@
+// MoneyDolly payout-report watcher — the portal's replacement for the Pipedream
+// "MD Payout Report → Airtable" workflow.
+//
+// Every 15 minutes it checks tahni@smashfundraising.com's inbox for MoneyDolly
+// Payout Report emails that haven't been filed yet, reads the campaign number
+// from the subject ("#279540") or file name, and hands the PDF to the portal's
+// existing endpoint POST /api/automations/md-payout-report — the exact same path
+// Pipedream used, so matching, extraction and report generation are unchanged.
+//
+// Each handled email gets the Gmail label "SMASH-Filed" so it's never processed
+// twice. If no fundraiser matches, it emails admin@ so the report can be uploaded
+// by hand (Pipedream used to fail silently here).
+//
+// Needs Railway variable GMAIL_WATCH_REFRESH_TOKEN (a gmail.modify token for
+// tahni@ — create it at /api/google/gmail-watch/connect). Does nothing without it.
+
+const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const LABEL_NAME = 'SMASH-Filed';
+const QUERY = `from:no-reply@moneydolly.com has:attachment filename:PayoutReport newer_than:14d -label:${LABEL_NAME}`;
+const INTERVAL_MS = 15 * 60 * 1000;
+
+let cachedToken = null;
+let tokenExpiresAt = 0;
+let labelId = null;
+let running = false;
+
+export const GMAIL_WATCH_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+
+async function accessToken() {
+  if (cachedToken && Date.now() < tokenExpiresAt - 60_000) return cachedToken;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID,
+      client_secret: process.env.GOOGLE_CLIENT_SECRET,
+      refresh_token: process.env.GMAIL_WATCH_REFRESH_TOKEN,
+      grant_type: 'refresh_token',
+    }),
+  });
+  const data = await res.json();
+  if (data.error) throw new Error(`Google OAuth error: ${data.error} — ${data.error_description || ''}`);
+  cachedToken = data.access_token;
+  tokenExpiresAt = Date.now() + data.expires_in * 1000;
+  return cachedToken;
+}
+
+async function gmail(path, opts = {}) {
+  const res = await fetch(`${GMAIL}${path}`, {
+    ...opts,
+    headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json', ...(opts.headers || {}) },
+  });
+  if (!res.ok) throw new Error(`Gmail API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  return res.json();
+}
+
+async function getLabelId() {
+  if (labelId) return labelId;
+  const { labels = [] } = await gmail('/labels');
+  const found = labels.find(l => l.name === LABEL_NAME);
+  if (found) return (labelId = found.id);
+  const created = await gmail('/labels', { method: 'POST', body: JSON.stringify({ name: LABEL_NAME, labelListVisibility: 'labelShow', messageListVisibility: 'show' }) });
+  return (labelId = created.id);
+}
+
+function findPdfPart(part) {
+  if (!part) return null;
+  if (part.filename && /\.pdf$/i.test(part.filename) && part.body?.attachmentId) return part;
+  for (const p of part.parts || []) { const hit = findPdfPart(p); if (hit) return hit; }
+  return null;
+}
+
+async function markFiled(messageId) {
+  await gmail(`/messages/${messageId}/modify`, { method: 'POST', body: JSON.stringify({ addLabelIds: [await getLabelId()] }) });
+}
+
+async function alertUnfiled({ subject, filename, campaignId, reason }) {
+  try {
+    const { sendEmail } = await import('./gmail.js');
+    await sendEmail({
+      to: ['admin@smashfundraising.com'],
+      subject: `MoneyDolly payout report needs manual upload — #${campaignId || '?'}`,
+      html: `<p>A MoneyDolly payout report arrived but the portal couldn't file it automatically.</p>
+<ul><li>Email: ${subject}</li><li>File: ${filename}</li><li>Campaign #: ${campaignId || 'not found'}</li><li>Reason: ${reason}</li></ul>
+<p>Usual fix: make sure the fundraiser's MD Portal URL is filled in, or open the fundraiser in the portal and use "Attach MD Payout Report".</p>`,
+    });
+  } catch (e) {
+    console.error('[payoutReportWatcher] alert email failed:', e.message);
+  }
+}
+
+export async function checkPayoutReportEmails() {
+  if (!process.env.GMAIL_WATCH_REFRESH_TOKEN) return { skipped: 'no_token' };
+  if (running) return { skipped: 'already_running' };
+  running = true;
+  const results = [];
+  try {
+    const list = await gmail(`/messages?q=${encodeURIComponent(QUERY)}&maxResults=20`);
+    for (const { id } of list.messages || []) {
+      const msg = await gmail(`/messages/${id}?format=full`);
+      const subject = (msg.payload?.headers || []).find(h => h.name.toLowerCase() === 'subject')?.value || '';
+      const pdf = findPdfPart(msg.payload);
+      if (!pdf) { results.push({ id, outcome: 'no_pdf' }); await markFiled(id); continue; }
+      const filename = pdf.filename;
+      const campaignId = (subject.match(/#(\d{3,})/) || filename.match(/(\d{4,})/) || [])[1] || null;
+      if (!campaignId) {
+        await alertUnfiled({ subject, filename, campaignId, reason: 'No campaign number in the subject or file name.' });
+        await markFiled(id); results.push({ id, outcome: 'no_campaign_id' }); continue;
+      }
+      const att = await gmail(`/messages/${id}/attachments/${pdf.body.attachmentId}`);
+      const fileBase64 = att.data.replace(/-/g, '+').replace(/_/g, '/');
+      const res = await fetch(`http://127.0.0.1:${process.env.PORT || 3001}/api/automations/md-payout-report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-automation-secret': process.env.MD_PAYOUT_WEBHOOK_SECRET || '' },
+        body: JSON.stringify({ campaignId, filename, fileBase64 }),
+      });
+      const text = await res.text();
+      if (res.ok) {
+        await markFiled(id); results.push({ id, campaignId, outcome: 'filed' });
+      } else if (res.status === 404 || res.status === 409 || res.status === 422) {
+        // Won't fix itself on retry — tell a human, and don't retry every 15 minutes.
+        const reason = res.status === 404 ? 'No fundraiser has this campaign number (MD Portal URL missing or wrong).'
+          : res.status === 409 ? 'More than one fundraiser has this campaign number.'
+          : `The portal couldn't read the PDF: ${text.slice(0, 200)}`;
+        await alertUnfiled({ subject, filename, campaignId, reason });
+        await markFiled(id); results.push({ id, campaignId, outcome: `unfiled_${res.status}` });
+      } else {
+        // Server/transient error — leave unlabeled so the next run retries.
+        results.push({ id, campaignId, outcome: `retry_later_${res.status}` });
+      }
+    }
+    if (results.length) console.log('[payoutReportWatcher]', results.map(r => `${r.campaignId || r.id}=${r.outcome}`).join(', '));
+    return { results };
+  } catch (err) {
+    console.error('[payoutReportWatcher] run failed:', err.message);
+    return { error: err.message };
+  } finally {
+    running = false;
+  }
+}
+
+export function startPayoutReportWatcher() {
+  if (!process.env.GMAIL_WATCH_REFRESH_TOKEN) {
+    console.log('[payoutReportWatcher] not started — GMAIL_WATCH_REFRESH_TOKEN is not set');
+  }
+  setTimeout(() => checkPayoutReportEmails(), 2 * 60 * 1000);
+  setInterval(() => checkPayoutReportEmails(), INTERVAL_MS);
+}

@@ -116,6 +116,10 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
+    sendNow: (recordId, opts = {}) => request(`/payouts/${recordId}/send-now`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
   },
   chat: {
     send: (messages) => request('/chat', {

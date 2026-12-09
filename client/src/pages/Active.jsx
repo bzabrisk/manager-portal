@@ -268,7 +268,63 @@ function CheckNumberCell({ payout }) {
   );
 }
 
-function PayoutsTable({ payouts, displayLabel, onFundraiserClick }) {
+const SENDABLE_STATUSES = ['awaiting_data', 'pending', 'failed'];
+
+// "Send now" for one daily e-check. Replaces the old Airtable "Send E-Check Now"
+// button (which went through Pipedream). The server re-checks everything and
+// uses the row's own ID as Checkbook's duplicate-blocker, so a row can't be paid twice.
+function SendNowButton({ payout, onDone }) {
+  const [sending, setSending] = useState(false);
+  if (!SENDABLE_STATUSES.includes(payout.status)) return null;
+
+  const handleClick = async () => {
+    const who = `${payout.organization} — ${payout.team}`;
+    const opts = {};
+    if (payout.status === 'failed') {
+      const checked = window.confirm(
+        `This e-check is marked FAILED.\n\nBefore resending, open Checkbook's Payment history and make sure ${who} was NOT already paid today.\n\nClick OK only if you checked and it was not paid.`
+      );
+      if (!checked) return;
+      opts.confirmFailed = true;
+    }
+    const ok = window.confirm(
+      `Send the daily e-check for ${who} to ${payout.accounting_contact_name || 'the payee'} now?\n\nThe amount is figured from the latest sales total (about ${formatCurrency(payout.payout_amount)}). Once sent it can't be pulled back.`
+    );
+    if (!ok) return;
+
+    setSending(true);
+    try {
+      let result;
+      try {
+        result = await api.payouts.sendNow(payout.id, opts);
+      } catch (err) {
+        if (/automatic limit/i.test(err.message) && window.confirm(`${err.message}\n\nThis check is bigger than usual. Send it anyway?`)) {
+          result = await api.payouts.sendNow(payout.id, { ...opts, allowLarge: true });
+        } else {
+          throw err;
+        }
+      }
+      window.alert(result?.message || 'Done.');
+    } catch (err) {
+      window.alert(err.message || 'Something went wrong. Nothing was sent.');
+    } finally {
+      setSending(false);
+      onDone?.();
+    }
+  };
+
+  return (
+    <button
+      onClick={handleClick}
+      disabled={sending}
+      className="text-xs font-medium px-2.5 py-1 max-lg:py-1.5 rounded bg-[#ff5000] text-white hover:bg-[#e04600] disabled:opacity-50 transition-colors whitespace-nowrap"
+    >
+      {sending ? 'Sending…' : 'Send now'}
+    </button>
+  );
+}
+
+function PayoutsTable({ payouts, displayLabel, onFundraiserClick, onRefresh }) {
   const failedPayouts = payouts.filter(p => p.status === 'failed');
 
   return (
@@ -336,6 +392,11 @@ function PayoutsTable({ payouts, displayLabel, onFundraiserClick }) {
                     <CheckNumberCell payout={p} />
                   </span>
                 </div>
+                {SENDABLE_STATUSES.includes(p.status) && (
+                  <div className="mt-2.5 flex justify-end">
+                    <SendNowButton payout={p} onDone={onRefresh} />
+                  </div>
+                )}
               </div>
             );
           })}
@@ -346,11 +407,12 @@ function PayoutsTable({ payouts, displayLabel, onFundraiserClick }) {
           <table className="w-full text-sm table-fixed">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50">
-                <th className="text-left px-4 py-2.5 font-medium text-slate-500 w-[30%]">Org + Team</th>
-                <th className="text-left px-4 py-2.5 font-medium text-slate-500 w-[22%]">Payee</th>
-                <th className="text-right px-3 py-2.5 font-medium text-slate-500 w-[18%]">Payout Amount</th>
+                <th className="text-left px-4 py-2.5 font-medium text-slate-500 w-[28%]">Org + Team</th>
+                <th className="text-left px-4 py-2.5 font-medium text-slate-500 w-[19%]">Payee</th>
+                <th className="text-right px-3 py-2.5 font-medium text-slate-500 w-[15%]">Payout Amount</th>
                 <th className="text-left px-3 py-2.5 font-medium text-slate-500 w-[15%]">Status</th>
-                <th className="text-left px-3 py-2.5 font-medium text-slate-500 w-[15%]">Check #</th>
+                <th className="text-left px-3 py-2.5 font-medium text-slate-500 w-[12%]">Check #</th>
+                <th className="text-right px-3 py-2.5 font-medium text-slate-500 w-[11%]"></th>
               </tr>
             </thead>
             <tbody>
@@ -381,6 +443,9 @@ function PayoutsTable({ payouts, displayLabel, onFundraiserClick }) {
                     </td>
                     <td className="px-3 py-2.5">
                       <CheckNumberCell payout={p} />
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <SendNowButton payout={p} onDone={onRefresh} />
                     </td>
                   </tr>
                 );
@@ -494,7 +559,7 @@ export default function Active() {
             </div>
           );
         }
-        return <PayoutsTable payouts={payouts} displayLabel={payoutData?.displayLabel} onFundraiserClick={setDetailFundraiserId} />;
+        return <PayoutsTable payouts={payouts} displayLabel={payoutData?.displayLabel} onFundraiserClick={setDetailFundraiserId} onRefresh={refreshPayouts} />;
       })()}
 
       {/* Task Detail Modal */}

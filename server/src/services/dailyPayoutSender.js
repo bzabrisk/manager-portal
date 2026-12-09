@@ -5,9 +5,9 @@
 //   1. Finds daily_payouts rows created yesterday (Pacific) that are still
 //      "awaiting_data" or "pending". (The 3 PM Airtable automation
 //      "Create daily_payouts records" makes these rows.)
-//   2. Gets each school's current gross. If someone already filled in
-//      gross_sales_today (e.g. during the outage), that value is used. Otherwise
-//      it asks the MoneyDolly reader (mdGrossReader.js).
+//   2. Reads each school's current gross from MoneyDolly's public campaign data
+//      (mdGrossReader.js). If that read fails, a gross_sales_today value already
+//      typed on the row is used instead.
 //   3. payout = gross today − gross_sales_last_payout (both on the row).
 //      $0 or less → marked "no_sales". Anything that looks wrong is HELD (see
 //      holdReason) and never sent.
@@ -71,7 +71,7 @@ async function fetchDueRows(runDate) {
 }
 
 // Reasons a computed check must NOT go out automatically. Returns null when OK.
-function holdReason({ gross, last, amount, payeeStatus, email, campaignId }) {
+function holdReason({ gross, last, amount, payeeStatus, email, campaignId, allowLarge }) {
   if (!email) return 'No accounting-contact email on this payout.';
   // Most contacts have a blank status (Pipedream never checked it), so only an
   // explicit bad status blocks payment.
@@ -79,7 +79,7 @@ function holdReason({ gross, last, amount, payeeStatus, email, campaignId }) {
   if (!campaignId) return 'Fundraiser has no MoneyDolly campaign ID (MD Portal URL missing).';
   if (!(gross > 0)) return 'Gross sales came back as $0 or missing.';
   if (last > gross + 0.01) return `Gross sales (${money(gross)}) is LOWER than the last paid total (${money(last)}) — possible refund or bad read.`;
-  if (amount > MAX_AUTO_AMOUNT) return `Amount ${money(amount)} is over the ${money(MAX_AUTO_AMOUNT)} automatic limit.`;
+  if (amount > MAX_AUTO_AMOUNT && !allowLarge) return `Amount ${money(amount)} is over the ${money(MAX_AUTO_AMOUNT)} automatic limit.`;
   return null;
 }
 
@@ -99,7 +99,7 @@ async function sendCheckbookCheck({ recordId, name, email, amount, memo }) {
 }
 
 // Process one payout row. Returns a plain result object for the summary.
-export async function processRow(record, { dryRun }) {
+export async function processRow(record, { dryRun, allowLarge = false, allowedStatuses = DUE_STATUSES }) {
   const f = record.fields;
   const r = {
     id: record.id,
@@ -113,16 +113,21 @@ export async function processRow(record, { dryRun }) {
   };
   const payeeStatus = first(f[F.payee_status])?.name || first(f[F.payee_status]) || '';
 
-  // 1. Gross: use a value already on the row, otherwise read MoneyDolly.
-  let gross = Number(f[F.gross_sales_today]);
-  let grossSource = 'already on row';
-  if (!(gross > 0)) {
-    const read = await readCampaignGross(r.campaignId);
-    if (!read.ok) {
-      return { ...r, outcome: 'no_data', detail: `Could not get gross: ${read.reason}. Row left as ${f[F.status]}.` };
-    }
-    gross = read.gross;
-    grossSource = 'MoneyDolly';
+  // 1. Gross: read MoneyDolly fresh. If that fails, fall back to a value someone
+  //    already typed on the row (e.g. during an outage). Never use a lower
+  //    number than what's on the row.
+  const onRow = Number(f[F.gross_sales_today]) || 0;
+  let gross;
+  let grossSource;
+  const read = await readCampaignGross(r.campaignId);
+  if (read.ok) {
+    gross = Math.max(read.gross, onRow);
+    grossSource = read.gross >= onRow ? 'MoneyDolly' : 'row value (higher than MoneyDolly)';
+  } else if (onRow > 0) {
+    gross = onRow;
+    grossSource = `row value (MoneyDolly read failed: ${read.reason})`;
+  } else {
+    return { ...r, outcome: 'no_data', detail: `Could not get gross: ${read.reason}. Row left as ${f[F.status]}.` };
   }
   r.gross = gross;
   r.amount = round2(gross - r.last);
@@ -140,7 +145,7 @@ export async function processRow(record, { dryRun }) {
   }
 
   // 3. Safety holds.
-  const hold = holdReason({ gross, last: r.last, amount: r.amount, payeeStatus, email: r.email, campaignId: r.campaignId });
+  const hold = holdReason({ gross, last: r.last, amount: r.amount, payeeStatus, email: r.email, campaignId: r.campaignId, allowLarge });
   if (hold) {
     if (!dryRun) {
       await airtableUpdate('daily_payouts', r.id, {
@@ -157,7 +162,7 @@ export async function processRow(record, { dryRun }) {
   // 4. Re-read the row right before paying — if anything changed it (Pipedream,
   //    a person, another run), skip it.
   const fresh = await airtableGet('daily_payouts', r.id);
-  if (!DUE_STATUSES.includes(fresh.fields[F.status] || '')) {
+  if (!allowedStatuses.includes(fresh.fields[F.status] || '')) {
     return { ...r, outcome: 'skipped', detail: `Status changed to ${fresh.fields[F.status]} before sending.` };
   }
   // Save the gross first so the row's payout_amount formula matches what we send.
