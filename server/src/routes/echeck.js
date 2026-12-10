@@ -81,6 +81,22 @@ function getCheckbookBaseUrl() {
 
 // GET /api/echeck/bulk-preview/:repKey
 // NOTE: Must come before /preview/:taskId so Express doesn't match "bulk-preview" as a taskId.
+// GET /api/echeck/key-check — read-only check that the Checkbook API key in
+// Railway works (asks Checkbook "who am I"; sends no money). Used after a key swap.
+router.get('/key-check', async (req, res) => {
+  try {
+    const r = await fetch(`${getCheckbookBaseUrl()}/user`, {
+      headers: { 'Authorization': `${process.env.CHECKBOOK_API_KEY}:${process.env.CHECKBOOK_API_SECRET}` },
+    });
+    const body = await r.json().catch(() => ({}));
+    const keyPrefix = String(process.env.CHECKBOOK_API_KEY || '').slice(0, 4);
+    if (!r.ok) return res.json({ ok: false, status: r.status, keyPrefix, error: body.error || body.message || 'rejected' });
+    res.json({ ok: true, keyPrefix, account: body.name || body.business_name || body.email || 'ok' });
+  } catch (err) {
+    res.json({ ok: false, error: err.message });
+  }
+});
+
 router.get('/bulk-preview/:repKey', async (req, res) => {
   try {
     const { repKey } = req.params;
