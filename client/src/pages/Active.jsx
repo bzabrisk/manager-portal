@@ -288,7 +288,7 @@ function SendNowButton({ payout, onDone }) {
       opts.confirmFailed = true;
     }
     const ok = window.confirm(
-      `Send the daily e-check for ${who} to ${payout.accounting_contact_name || 'the payee'} now?\n\nThe amount is figured from the latest sales total (about ${formatCurrency(payout.payout_amount)}). Once sent it can't be pulled back.`
+      `Send the daily e-check for ${who} to ${payout.accounting_contact_name || 'the payee'} now?\n\nThe amount is figured from the latest MoneyDolly sales total at the moment it sends${Number(payout.payout_amount) > 0 ? ` (about ${formatCurrency(payout.payout_amount)})` : ''}. Once sent it can't be pulled back.`
     );
     if (!ok) return;
 
@@ -364,7 +364,7 @@ function PayoutsTable({ payouts, displayLabel, onFundraiserClick, onRefresh }) {
         {/* Mobile: stacked mini-cards */}
         <div className="lg:hidden space-y-3">
           {payouts.map(p => {
-            const isZero = !p.payout_amount || p.payout_amount === 0;
+            const isZero = !(Number(p.payout_amount) > 0);
             return (
               <div key={p.id} className="bg-white rounded-lg border border-slate-200 shadow-sm p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -379,7 +379,7 @@ function PayoutsTable({ payouts, displayLabel, onFundraiserClick, onRefresh }) {
                     <span className="text-slate-800 font-medium text-sm">{p.organization} — {p.team}</span>
                   )}
                   <span className={`text-sm font-medium shrink-0 ${isZero ? 'text-slate-300' : 'text-slate-800'}`}>
-                    {formatCurrency(p.payout_amount)}
+                    {isZero ? '\u2014' : formatCurrency(p.payout_amount)}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">{p.accounting_contact_name || '\u2014'}</p>
@@ -417,7 +417,7 @@ function PayoutsTable({ payouts, displayLabel, onFundraiserClick, onRefresh }) {
             </thead>
             <tbody>
               {payouts.map(p => {
-                const isZero = !p.payout_amount || p.payout_amount === 0;
+                const isZero = !(Number(p.payout_amount) > 0);
                 return (
                   <tr key={p.id} className="border-b border-slate-100 last:border-b-0">
                     <td className="px-4 py-2.5">
@@ -434,7 +434,7 @@ function PayoutsTable({ payouts, displayLabel, onFundraiserClick, onRefresh }) {
                     </td>
                     <td className="px-4 py-2.5 text-slate-600">{p.accounting_contact_name || '\u2014'}</td>
                     <td className={`px-3 py-2.5 text-right font-medium ${isZero ? 'text-slate-300' : 'text-slate-800'}`}>
-                      {formatCurrency(p.payout_amount)}
+                      {isZero ? '\u2014' : formatCurrency(p.payout_amount)}
                     </td>
                     <td className="px-3 py-2.5">
                       <span className={`inline-flex items-center text-xs font-medium px-2 py-0.5 rounded ${PAYOUT_STATUS_COLORS[p.status] || 'bg-gray-100 text-gray-600'}`}>
