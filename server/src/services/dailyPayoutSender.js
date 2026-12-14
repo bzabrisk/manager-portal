@@ -52,6 +52,12 @@ const first = (v) => (Array.isArray(v) ? (v[0] ?? '') : (v ?? ''));
 const money = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
+// True when a YYYY-MM-DD date falls on a Saturday or Sunday.
+function isWeekendDate(dateStr) {
+  const day = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
+  return day === 0 || day === 6;
+}
+
 function yesterdayPacific() {
   const nowPac = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
   nowPac.setDate(nowPac.getDate() - 1);
@@ -207,7 +213,12 @@ export async function runDailyPayouts({ dryRun, runDate = yesterdayPacific(), se
         results.push({ id: row.id, payoutId: row.fields[F.payout_id], school: first(row.fields[F.organization]), outcome: 'error', detail: err.message });
       }
     }
-    if (sendSummary) await emailSummary({ results, runDate, dryRun }).catch(e => console.error('[dailyPayouts] summary email failed:', e.message));
+    // Payout rows are only created Mon–Fri (Airtable view filter "is_weekday?"),
+    // so the runs for a Saturday or Sunday run date never have rows. Don't email
+    // on those nights — a "$0.00" summary looked like a failed run.
+    const quietNight = results.length === 0 && isWeekendDate(runDate);
+    if (sendSummary && !quietNight) await emailSummary({ results, runDate, dryRun }).catch(e => console.error('[dailyPayouts] summary email failed:', e.message));
+    if (quietNight) console.log(`[dailyPayouts] ${runDate} is a weekend date with no payout rows (expected) — no summary email sent.`);
     console.log(`[dailyPayouts] ${dryRun ? 'DRY RUN' : 'LIVE'} ${runDate}: ${results.map(x => `${x.payoutId}=${x.outcome}`).join(', ') || 'no rows'}`);
     return { runDate, dryRun, results };
   } finally {
@@ -222,12 +233,27 @@ async function emailSummary({ results, runDate, dryRun }) {
   const rows = results.map(x => `<tr><td>${x.payoutId}</td><td>${x.school}</td><td>${x.gross != null ? money(x.gross) : '—'}</td><td>${money(x.last)}</td><td><b>${x.amount != null ? money(x.amount) : '—'}</b></td><td>${label[x.outcome] || x.outcome}${x.checkNumber ? ` #${x.checkNumber}` : ''}${x.detail ? `<br/><small>${x.detail}</small>` : ''}</td></tr>`).join('');
   const total = results.filter(x => ['sent', 'would_send'].includes(x.outcome)).reduce((s, x) => s + x.amount, 0);
   const problems = results.filter(x => ['held', 'failed', 'no_data', 'error'].includes(x.outcome)).length;
+  const prefix = dryRun ? '🧪 PRACTICE RUN — ' : '';
+
+  // Weekday night with no payout rows at all: say so plainly instead of "$0.00".
+  if (results.length === 0) {
+    await sendEmail({
+      to: SUMMARY_RECIPIENTS,
+      subject: `${prefix}No daily e-checks for ${runDate} — nothing was scheduled`,
+      html: `<p>The nightly e-check run worked normally. There were <b>no payout rows for ${runDate}</b>, so no checks were sent.</p>
+<p>This is expected when no WA State ASB MoneyDolly fundraiser is running. If one <i>is</i> running right now, its payout row was not created at 3 PM (Airtable automation "Create daily_payouts records") — let Tahni know.</p>`,
+    });
+    return;
+  }
+
+  // Rows existed but nothing needed paying and nothing went wrong.
+  const headline = total === 0 && !problems ? 'no new sales, no checks sent' : money(total);
   await sendEmail({
     to: SUMMARY_RECIPIENTS,
-    subject: `${dryRun ? '🧪 PRACTICE RUN — ' : ''}Daily e-checks for ${runDate}: ${money(total)}${problems ? ` · ${problems} need attention` : ''}`,
+    subject: `${prefix}Daily e-checks for ${runDate}: ${headline}${problems ? ` · ${problems} need attention` : ''}`,
     html: `<p>${dryRun ? '<b>Practice run — no money was sent and nothing in Airtable was changed.</b> This is what the portal would have sent:' : 'Tonight\'s daily e-checks from the Manager Portal:'}</p>
 <table border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse;font-family:Arial;font-size:13px">
-<tr style="background:#eee"><th>Row</th><th>School</th><th>Gross now</th><th>Last paid</th><th>Check</th><th>Result</th></tr>${rows || '<tr><td colspan="6">No payout rows were due.</td></tr>'}</table>
+<tr style="background:#eee"><th>Row</th><th>School</th><th>Gross now</th><th>Last paid</th><th>Check</th><th>Result</th></tr>${rows}</table>
 <p>Total: <b>${money(total)}</b></p>`,
   });
 }
