@@ -77,6 +77,10 @@ const FUNDRAISER_FIELDS = {
   // Upfront purchase pricing (formulas — read-only)
   card_retail_price: 'flddKO0oaWF6J6Qg8',
   upfront_smash_price_per_card: 'fldNJx7wVBxWmL8PV',
+  // Canada upfront: coaches are quoted in CAD, SMASH invoices in USD. cad_usd_rate is
+  // the only editable input; the CAD tier price is a formula. Airtable does the math.
+  cad_usd_rate: 'fldGY8WATKbom6yqC',
+  upfront_cad_price_per_card: 'fldR0TM4M34DMSTso',
   team_size: 'fldbQKlx5bpBBHCiL',
   admin_notes: 'fldyB1gmXNXtM2ymV',
   rep_notes: 'fldbcDRWd7AHtdkh9',
@@ -471,6 +475,8 @@ function computeReportFingerprint(fields, report) {
     // Upfront purchase inputs — editing any of these must trigger the stale-report warning
     fields[F.cards_ordered] ?? '',
     fields[F.upfront_smash_price_per_card] ?? '',
+    // (cad_usd_rate is deliberately NOT a part here: it flows into card_retail_price and
+    // upfront_smash_price_per_card above, and adding a part would mark every existing report stale.)
     fields[F.card_retail_price] ?? '',
     fields[F.fpr_adj_team_to_rep] ?? '',
     fields[F.fpr_adj_team_to_rep_label] ?? '',

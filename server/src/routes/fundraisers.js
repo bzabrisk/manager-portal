@@ -889,6 +889,8 @@ router.get('/:recordId', async (req, res) => {
       cards_lost: f[FUNDRAISER_FIELDS.cards_lost] ?? null,
       card_retail_price: f[FUNDRAISER_FIELDS.card_retail_price] ?? null,
       upfront_smash_price_per_card: f[FUNDRAISER_FIELDS.upfront_smash_price_per_card] ?? null,
+      cad_usd_rate: f[FUNDRAISER_FIELDS.cad_usd_rate] ?? null,
+      upfront_cad_price_per_card: f[FUNDRAISER_FIELDS.upfront_cad_price_per_card] ?? null,
       rep,
       rep_photo,
       primary_contact,
@@ -1072,6 +1074,19 @@ router.patch('/:recordId', async (req, res) => {
     if (updates.cards_ordered !== undefined) fields[FUNDRAISER_FIELDS.cards_ordered] = updates.cards_ordered !== null && updates.cards_ordered !== '' ? Number(updates.cards_ordered) : null;
     if (updates.cards_sold_manual !== undefined) fields[FUNDRAISER_FIELDS.cards_sold_manual] = updates.cards_sold_manual !== null && updates.cards_sold_manual !== '' ? Number(updates.cards_sold_manual) : null;
     if (updates.cards_lost !== undefined) fields[FUNDRAISER_FIELDS.cards_lost] = updates.cards_lost !== null && updates.cards_lost !== '' ? Number(updates.cards_lost) : null;
+    // Canada upfront: USD value of 1 CAD on the invoice date. Sanity-bounded so a typo
+    // like 69.47 or 1.44 (the inverse rate) can't silently wreck the invoice.
+    if (updates.cad_usd_rate !== undefined) {
+      if (updates.cad_usd_rate === null || updates.cad_usd_rate === '') {
+        fields[FUNDRAISER_FIELDS.cad_usd_rate] = null;
+      } else {
+        const rate = Number(updates.cad_usd_rate);
+        if (!Number.isFinite(rate) || rate < 0.4 || rate > 1.1) {
+          return res.status(400).json({ error: 'CAD to USD rate should be what 1 Canadian dollar is worth in US dollars, e.g. 0.694734' });
+        }
+        fields[FUNDRAISER_FIELDS.cad_usd_rate] = rate;
+      }
+    }
     // Currency fields
     if (updates.gross_sales_md !== undefined) fields[FUNDRAISER_FIELDS.gross_sales_md] = updates.gross_sales_md !== null && updates.gross_sales_md !== '' ? Number(updates.gross_sales_md) : null;
     if (updates.md_payout !== undefined) fields[FUNDRAISER_FIELDS.md_payout] = updates.md_payout !== null && updates.md_payout !== '' ? Number(updates.md_payout) : null;
