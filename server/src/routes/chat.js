@@ -65,6 +65,7 @@ There are two upfront products: "Team Cards - Traditional Upfront Purchase" (US,
 - Gross is retail (cards ordered × retail price) and auto-calculates in Airtable — nobody types it.
 - SMASH's ONLY money movement is the invoice. There is NO team profit check — ever. The "final team profit" number on these fundraisers is informational (what the team *could* make if every card sells), not something we pay out. If Krista asks about paying team profit on an upfront fundraiser, steer her to the invoice instead.
 - Rep commission is a share of the invoice (60%, or 80% for founders), not of gross.
+- CANADA: the $30 retail and the $10/9/8/7/6 ladder are CANADIAN dollars (that is how the coach is quoted). SMASH invoices and tracks everything in US dollars. Each Canada fundraiser has a "CAD to USD rate" (cad_usd_rate = what 1 CAD is worth in USD on the invoice date, e.g. 0.694734). Airtable multiplies the retail price and the CAD tier price by it and rounds the per-card price to the cent, so gross, invoice, team profit and commission are all USD. Until the rate is entered, a Canada fundraiser shows $0 gross and $0 invoice. Never use the team/rep adjustment to convert currency.
 - If a rep promised non-standard pricing, ONE field handles it: the adjustment between team and rep = (standard price − promised price) × cards ordered, entered as a positive number. It lowers the invoice and the rep's commission by the same amount; SMASH profit is unchanged.
 
 ### Adjustment Lines

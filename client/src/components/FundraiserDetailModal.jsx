@@ -7,7 +7,7 @@ import { api } from '../api/client';
 import TaskDetailModal from './TaskDetailModal';
 import NewTaskModal from './NewTaskModal';
 import { formatAsbType, getAsbColor } from '../utils/asb';
-import { isUpfrontCards } from '../utils/products';
+import { isUpfrontCards, isCanadaCards } from '../utils/products';
 import { CDS_TEMPLATE_URL } from '../utils/cookieDough';
 
 const AIRTABLE_FUNDRAISER_URL_BASE = 'https://airtable.com/appxDlniu6IPMVIVp/tbl7aH2mtkAGC9jk9';
@@ -423,6 +423,7 @@ export default function FundraiserDetailModal({ recordId, onClose, onRefresh }) 
       asb_boosters: result.asb_boosters || '',
       team_size: result.team_size ?? '',
       cards_ordered: result.cards_ordered ?? '',
+      cad_usd_rate: result.cad_usd_rate ?? '',
       cards_sold_manual: result.cards_sold_manual ?? '',
       cards_lost: result.cards_lost ?? '',
       md_portal_url: result.md_portal_url || '',
@@ -494,6 +495,7 @@ export default function FundraiserDetailModal({ recordId, onClose, onRefresh }) 
       edits.asb_boosters !== (data.asb_boosters || ''),
       edits.team_size !== (data.team_size ?? ''),
       edits.cards_ordered !== (data.cards_ordered ?? ''),
+      edits.cad_usd_rate !== (data.cad_usd_rate ?? ''),
       edits.cards_sold_manual !== (data.cards_sold_manual ?? ''),
       edits.cards_lost !== (data.cards_lost ?? ''),
       edits.md_portal_url !== (data.md_portal_url || ''),
@@ -563,6 +565,7 @@ export default function FundraiserDetailModal({ recordId, onClose, onRefresh }) 
       if (edits.product_secondary_id !== (data.product_secondary_id || '')) payload.product_secondary_id = edits.product_secondary_id || null;
       if (edits.team_size !== (data.team_size ?? '')) payload.team_size = edits.team_size;
       if (edits.cards_ordered !== (data.cards_ordered ?? '')) payload.cards_ordered = edits.cards_ordered;
+      if (edits.cad_usd_rate !== (data.cad_usd_rate ?? '')) payload.cad_usd_rate = edits.cad_usd_rate;
       if (edits.cards_sold_manual !== (data.cards_sold_manual ?? '')) payload.cards_sold_manual = edits.cards_sold_manual;
       if (edits.cards_lost !== (data.cards_lost ?? '')) payload.cards_lost = edits.cards_lost;
       if (edits.include_md_donations !== (data.include_md_donations || false)) payload.include_md_donations = edits.include_md_donations;
@@ -735,6 +738,13 @@ export default function FundraiserDetailModal({ recordId, onClose, onRefresh }) 
 
   const isTraditional = data.product_primary_string?.toLowerCase().includes('traditional');
   const isUpfront = isUpfrontCards(data.product_primary_string);
+  // Canada upfront: quoted to the coach in CAD, invoiced and tracked in USD.
+  const isCanada = isUpfront && isCanadaCards(data.product_primary_string);
+  const upfrontPriceLabel = data.upfront_smash_price_per_card != null
+    ? (isCanada
+        ? `${formatCurrency(data.upfront_smash_price_per_card)} USD / card (${data.upfront_cad_price_per_card != null ? `$${Number(data.upfront_cad_price_per_card)} CAD` : 'CAD tier'}) · $30 CAD retail${data.card_retail_price != null ? ` (${formatCurrency(data.card_retail_price)} USD)` : ''}`
+        : `${formatCurrency(data.upfront_smash_price_per_card)} / card${data.card_retail_price != null ? ` · $${Number(data.card_retail_price)} retail` : ''}`)
+    : null;
   const showCloseout = ['Campaign Ended', 'Ready to Close', 'Closed Out'].includes(data.status);
   const hasMdProduct = data.product_primary_string?.toLowerCase().includes('md');
   const requiresInvoice = data.asb_boosters === 'WA State ASB'
@@ -1176,6 +1186,18 @@ export default function FundraiserDetailModal({ recordId, onClose, onRefresh }) 
                       className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm mt-1 focus:outline-none focus:ring-2 focus:ring-[#ff5000]" />
                     {isUpfront && <p className="text-xs text-slate-400 mt-1">Drives gross, invoice, and the price tier.</p>}
                   </div>
+                  {isCanada && (
+                    <div>
+                      <span className="text-slate-400 text-xs">CAD to USD rate:</span>
+                      <input type="number" step="0.000001" min="0.4" max="1.1" value={edits.cad_usd_rate} onChange={e => setEdits(prev => ({...prev, cad_usd_rate: e.target.value}))}
+                        placeholder="e.g. 0.694734" className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm mt-1 focus:outline-none focus:ring-2 focus:ring-[#ff5000]" />
+                      <p className={`text-xs mt-1 ${edits.cad_usd_rate === '' ? 'text-amber-600' : 'text-slate-400'}`}>
+                        {edits.cad_usd_rate === ''
+                          ? 'Required. Gross and invoice stay at $0 until this is entered.'
+                          : 'What 1 Canadian dollar is worth in US dollars on the invoice date.'}
+                      </p>
+                    </div>
+                  )}
                   {isUpfront ? (
                     <div>
                       <span className="text-slate-400 text-xs">Cards sold:</span>
@@ -1200,7 +1222,7 @@ export default function FundraiserDetailModal({ recordId, onClose, onRefresh }) 
                     <div>
                       <span className="text-slate-400 text-xs">Price per card:</span>
                       <p className="text-sm font-medium text-slate-700 mt-1.5">
-                        {formatCurrency(data.upfront_smash_price_per_card)} / card{data.card_retail_price != null ? ` · $${Number(data.card_retail_price)} retail` : ''}
+                        {upfrontPriceLabel}
                       </p>
                     </div>
                   )}
@@ -1254,7 +1276,7 @@ export default function FundraiserDetailModal({ recordId, onClose, onRefresh }) 
                         <div>
                           <span className="text-slate-400">Price per card:</span>{' '}
                           <span className="font-medium text-slate-700">
-                            {formatCurrency(data.upfront_smash_price_per_card)} / card{data.card_retail_price != null ? ` · $${Number(data.card_retail_price)} retail` : ''}
+                            {upfrontPriceLabel}
                           </span>
                         </div>
                       )}
